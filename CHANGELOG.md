@@ -4,6 +4,40 @@ All notable changes to this project are documented here. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.2.0] - 2026-12-11
+
+### Added
+
+- HTTP model runner (`http_model_runner` module): an
+  `HttpModelRunner` that invokes a model through an OpenAI-compatible
+  endpoint — `POST <base-url>/chat/completions` with the standard
+  chat-completions body — and reads the response text (including
+  text-part content lists) plus `prompt_tokens` / `completion_tokens`
+  usage from the response. The API key is read from an environment
+  variable named by the caller, never a command-line argument; with no
+  variable named, no `Authorization` header is sent, as local servers
+  expect. The HTTP call goes through a substitutable transport callable
+  (standard-library `urllib` by default). Non-success statuses,
+  unreachable endpoints, and malformed responses raise
+  `ModelRunnerError`, so the CLI reports them as setup errors (exit 2),
+  never as scored regressions.
+- The `diff` command accepts `--from-url`/`--from-model`/
+  `--from-api-key-env` and `--to-url`/`--to-model`/`--to-api-key-env`
+  as alternatives to `--from-command`/`--to-command`, independently per
+  side, so a command-driven model can be diffed against a hosted
+  endpoint in one run. Giving both styles, a URL without a model name,
+  endpoint-only options without a URL, or neither style is a setup
+  error (exit 2).
+- A runnable HTTP demo in `examples/demo_http_model_server.py`: one
+  stand-in endpoint serving both demo models by name (answer tables
+  imported from the command demos, so they cannot drift), verified to
+  produce the identical report — same flips, same token totals — as the
+  command form.
+- 14 new tests (55 total): the HTTP runner's request shape, API-key
+  handling, error statuses, malformed responses, and a real local HTTP
+  server round trip, plus CLI tests running the full demo comparison
+  over HTTP and the option-combination setup errors.
+
 ## [0.1.0] - 2026-12-11
 
 ### Added

@@ -7,4 +7,4 @@ reports only the cases whose verdict flipped, together with token, latency,
 and cost deltas.
 """
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "llm-migration-diff"
-version = "0.1.0"
+version = "0.2.0"
 description = "Run one golden dataset against an old and a new model and report only what flipped — pass-to-fail regressions, fail-to-pass improvements, and the token, latency, and cost deltas."
 readme = "README.md"
 requires-python = ">=3.11"
