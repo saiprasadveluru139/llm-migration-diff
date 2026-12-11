@@ -228,3 +228,38 @@ def test_judge_options_without_a_judge_label_are_a_setup_error(capsys):
     del arguments[label_index : label_index + 2]
     assert main(arguments) == 2
     assert "--judge-label" in capsys.readouterr().err
+
+
+def _tool_call_demo_arguments(tmp_path, new_script="demo_new_model_with_tools.py"):
+    return [
+        "diff",
+        "--dataset",
+        str(EXAMPLES_DIRECTORY / "golden_dataset_with_tool_calls.jsonl"),
+        "--from-label",
+        "demo-old-model",
+        "--from-command",
+        demo_command("demo_old_model_with_tools.py"),
+        "--to-label",
+        "demo-new-model",
+        "--to-command",
+        demo_command(new_script),
+    ]
+
+
+def test_the_tool_call_demo_reports_one_tool_call_regression(tmp_path, capsys):
+    exit_code = main(_tool_call_demo_arguments(tmp_path))
+    output = capsys.readouterr().out
+    assert exit_code == 1
+    assert "Cases: 2 (1 pass on both, 0 fail on both, 1 regressions, 0 improvements)" in output
+    assert "[tool_call]" in output
+    assert "paris-weather-in-celsius" in output
+    assert "fahrenheit" in output
+
+
+def test_the_tool_call_demo_against_the_old_model_alone_has_no_flips(tmp_path, capsys):
+    exit_code = main(
+        _tool_call_demo_arguments(tmp_path, new_script="demo_old_model_with_tools.py")
+    )
+    output = capsys.readouterr().out
+    assert exit_code == 0
+    assert "No flips" in output

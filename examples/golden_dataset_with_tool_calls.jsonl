@@ -1,0 +1,2 @@
+{"case_id": "paris-weather-in-celsius", "conversation_turns": ["What is the weather in Paris?", "Give it in celsius, please."], "required_substrings": ["sunny"], "expected_tool_calls": [{"tool_name": "get_weather", "required_argument_substrings": ["\"city\": \"Paris\"", "celsius"]}]}
+{"case_id": "team-lunch-calendar-check", "prompt": "Check whether the team can have a team lunch on Friday and tell me when.", "required_substrings": ["Friday"], "expected_tool_calls": [{"tool_name": "check_calendar", "required_argument_substrings": ["Friday"]}]}
