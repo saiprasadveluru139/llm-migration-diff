@@ -15,6 +15,13 @@ Each line of a dataset file is one case, a JSON object with these fields:
 - ``expected_json_schema`` (object, optional): the response must parse as
   JSON and validate against this schema (the supported subset is documented
   in ``json_schema_validation``).
+- ``judge_rubric`` (string, optional): a rubric for the optional LLM judge
+  (see ``llm_judge``). When a case declares a rubric, a judge must be
+  configured for the run — a rubric with no judge is an error, never a
+  silently skipped check.
+- ``judge_minimum_score`` (number, optional): the minimum judge score,
+  between 0 and 1 inclusive, for the case to pass its judge check.
+  Defaults to 0.7. Only meaningful together with ``judge_rubric``.
 
 A case must declare at least one expectation; a case with none would pass
 trivially on both models and hide a dataset mistake.
@@ -25,6 +32,8 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
+
+DEFAULT_JUDGE_MINIMUM_SCORE = 0.7
 
 
 class DatasetError(ValueError):
@@ -42,6 +51,8 @@ class DatasetCase:
     required_substrings: tuple[str, ...] = ()
     forbidden_substrings: tuple[str, ...] = ()
     expected_json_schema: dict | None = field(default=None)
+    judge_rubric: str | None = None
+    judge_minimum_score: float = DEFAULT_JUDGE_MINIMUM_SCORE
 
     def has_any_expectation(self) -> bool:
         return (
@@ -50,6 +61,7 @@ class DatasetCase:
             or bool(self.required_substrings)
             or bool(self.forbidden_substrings)
             or self.expected_json_schema is not None
+            or self.judge_rubric is not None
         )
 
 
@@ -83,6 +95,25 @@ def _parse_case(raw_object: object, line_number: int) -> DatasetCase:
             f"line {line_number} ({case_id}): 'expected_json_schema' must be a JSON object"
         )
 
+    judge_rubric = optional_string("judge_rubric")
+    if judge_rubric is not None and not judge_rubric.strip():
+        raise DatasetError(f"line {line_number} ({case_id}): 'judge_rubric' must not be empty")
+    judge_minimum_score = raw_object.get("judge_minimum_score", DEFAULT_JUDGE_MINIMUM_SCORE)
+    if isinstance(judge_minimum_score, bool) or not isinstance(
+        judge_minimum_score, (int, float)
+    ):
+        raise DatasetError(
+            f"line {line_number} ({case_id}): 'judge_minimum_score' must be a number"
+        )
+    if not 0.0 <= float(judge_minimum_score) <= 1.0:
+        raise DatasetError(
+            f"line {line_number} ({case_id}): 'judge_minimum_score' must be between 0 and 1"
+        )
+    if judge_rubric is None and "judge_minimum_score" in raw_object:
+        raise DatasetError(
+            f"line {line_number} ({case_id}): 'judge_minimum_score' needs a 'judge_rubric'"
+        )
+
     case = DatasetCase(
         case_id=case_id,
         prompt=prompt,
@@ -91,12 +122,14 @@ def _parse_case(raw_object: object, line_number: int) -> DatasetCase:
         required_substrings=string_list("required_substrings"),
         forbidden_substrings=string_list("forbidden_substrings"),
         expected_json_schema=expected_json_schema,
+        judge_rubric=judge_rubric,
+        judge_minimum_score=float(judge_minimum_score),
     )
     if not case.has_any_expectation():
         raise DatasetError(
             f"line {line_number} ({case_id}): a case must declare at least one expectation "
             "(expected_exact_text, expected_pattern, required_substrings, "
-            "forbidden_substrings, or expected_json_schema)"
+            "forbidden_substrings, expected_json_schema, or judge_rubric)"
         )
     return case
 

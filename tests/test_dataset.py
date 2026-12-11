@@ -71,3 +71,48 @@ def test_an_empty_file_is_rejected(tmp_path):
     dataset_path = write_dataset(tmp_path, [])
     with pytest.raises(DatasetError, match="contains no cases"):
         load_dataset(dataset_path)
+
+
+def test_a_judge_rubric_alone_counts_as_an_expectation(tmp_path):
+    dataset_path = write_dataset(
+        tmp_path,
+        [json.dumps({"case_id": "judged", "prompt": "Explain it simply", "judge_rubric": "Simple and accurate"})],
+    )
+    case = load_dataset(dataset_path)[0]
+    assert case.judge_rubric == "Simple and accurate"
+    assert case.judge_minimum_score == 0.7
+
+
+def test_judge_minimum_score_is_loaded(tmp_path):
+    dataset_path = write_dataset(
+        tmp_path,
+        [json.dumps({"case_id": "judged", "prompt": "p", "judge_rubric": "Good", "judge_minimum_score": 0.5})],
+    )
+    assert load_dataset(dataset_path)[0].judge_minimum_score == 0.5
+
+
+def test_judge_minimum_score_out_of_range_is_rejected(tmp_path):
+    dataset_path = write_dataset(
+        tmp_path,
+        [json.dumps({"case_id": "judged", "prompt": "p", "judge_rubric": "Good", "judge_minimum_score": 1.5})],
+    )
+    with pytest.raises(DatasetError, match="between 0 and 1"):
+        load_dataset(dataset_path)
+
+
+def test_judge_minimum_score_without_a_rubric_is_rejected(tmp_path):
+    dataset_path = write_dataset(
+        tmp_path,
+        [json.dumps({"case_id": "a", "prompt": "p", "expected_exact_text": "x", "judge_minimum_score": 0.5})],
+    )
+    with pytest.raises(DatasetError, match="needs a 'judge_rubric'"):
+        load_dataset(dataset_path)
+
+
+def test_an_empty_judge_rubric_is_rejected(tmp_path):
+    dataset_path = write_dataset(
+        tmp_path,
+        [json.dumps({"case_id": "a", "prompt": "p", "judge_rubric": "  "})],
+    )
+    with pytest.raises(DatasetError, match="'judge_rubric' must not be empty"):
+        load_dataset(dataset_path)
