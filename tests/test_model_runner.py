@@ -4,6 +4,7 @@ import sys
 import pytest
 
 from llm_migration_diff.model_runner import (
+    ToolCall,
     CallableModelRunner,
     CommandModelRunner,
     ModelResponse,
@@ -84,3 +85,79 @@ def test_command_runner_reports_a_missing_command():
     runner = CommandModelRunner("missing-model", "definitely-not-a-real-command-xyz --flag")
     with pytest.raises(ModelRunnerError, match="command not found"):
         runner.run_prompt("hello")
+
+
+def test_command_runner_reads_tool_calls_from_the_json_envelope(tmp_path):
+    envelope = json.dumps(
+        {
+            "response_text": "Checking the weather now.",
+            "tool_calls": [
+                {"tool_name": "get_weather", "arguments": {"city": "Paris", "units": "celsius"}},
+                {"tool_name": "get_time", "arguments": "city=Paris"},
+                {"arguments": {"ignored": True}},
+                "not-an-object",
+            ],
+        }
+    )
+    script_path = tmp_path / "tool_model.py"
+    script_path.write_text(
+        "import sys\nsys.stdin.read()\nprint(" + repr(envelope) + ")\n", encoding="utf-8"
+    )
+    runner = CommandModelRunner("tool-model", f"{sys.executable} {script_path}")
+    response = runner.run_prompt("weather in Paris?")
+    assert [tool_call.tool_name for tool_call in response.tool_calls] == [
+        "get_weather",
+        "get_time",
+    ]
+    assert '"city": "Paris"' in response.tool_calls[0].arguments_text
+    assert response.tool_calls[1].arguments_text == "city=Paris"
+
+
+def test_callable_runner_keeps_tool_calls_from_a_model_response():
+    runner = CallableModelRunner(
+        "fake",
+        lambda prompt: ModelResponse(
+            response_text="ok",
+            tool_calls=(ToolCall(tool_name="search", arguments_text='{"query": "x"}'),),
+        ),
+    )
+    response = runner.run_prompt("question")
+    assert response.tool_calls[0].tool_name == "search"
+
+
+def test_conversation_sends_transcripts_and_aggregates_turns():
+    received_prompts = []
+
+    def answer(prompt):
+        received_prompts.append(prompt)
+        return ModelResponse(
+            response_text=f"answer {len(received_prompts)}",
+            input_token_count=10,
+            output_token_count=2,
+        )
+
+    runner = CallableModelRunner("fake", answer)
+    response = runner.run_conversation(("first question", "second question"))
+    assert received_prompts[0] == "User: first question"
+    assert received_prompts[1] == "User: first question\nAssistant: answer 1\nUser: second question"
+    assert response.response_text == "answer 2"
+    assert response.response_texts_by_turn == ("answer 1", "answer 2")
+    assert response.input_token_count == 20
+    assert response.output_token_count == 4
+
+
+def test_conversation_usage_is_unknown_when_any_turn_is_unknown():
+    runner = CallableModelRunner("fake", lambda prompt: "plain answer")
+    response = runner.run_conversation(("one", "two"))
+    assert response.input_token_count is None
+    assert response.response_texts_by_turn == ("plain answer", "plain answer")
+
+
+def test_single_turn_conversation_is_a_plain_run_prompt():
+    received_prompts = []
+    runner = CallableModelRunner(
+        "fake", lambda prompt: received_prompts.append(prompt) or "answer"
+    )
+    response = runner.run_conversation(("only question",))
+    assert received_prompts == ["only question"]
+    assert response.response_text == "answer"
