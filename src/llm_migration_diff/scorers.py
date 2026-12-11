@@ -3,7 +3,9 @@
 Every expectation a case declares becomes one named check. A case passes
 only when every check passes. Check kinds double as the failure groups in
 the migration report: ``exact_text``, ``pattern``, ``required_substring``,
-``forbidden_substring``, and ``json_schema``.
+``forbidden_substring``, ``json_schema``, and ``tool_call`` (one check per
+expected tool call, matched in order against the calls the model actually
+made, plus a failing check for every unexpected extra call).
 """
 
 from __future__ import annotations
@@ -13,6 +15,7 @@ import re
 from dataclasses import dataclass
 
 from .dataset import DatasetCase
+from .model_runner import ToolCall
 from .json_schema_validation import JsonSchemaError, validate_value_against_schema
 
 CHECK_KIND_EXACT_TEXT = "exact_text"
@@ -21,6 +24,7 @@ CHECK_KIND_REQUIRED_SUBSTRING = "required_substring"
 CHECK_KIND_FORBIDDEN_SUBSTRING = "forbidden_substring"
 CHECK_KIND_JSON_SCHEMA = "json_schema"
 CHECK_KIND_LLM_JUDGE = "llm_judge"
+CHECK_KIND_TOOL_CALL = "tool_call"
 
 
 @dataclass(frozen=True)
@@ -50,8 +54,15 @@ class CaseScore:
         )
 
 
-def score_response(case: DatasetCase, response_text: str) -> CaseScore:
-    """Score one model's response text against every expectation of a case."""
+def score_response(
+    case: DatasetCase, response_text: str, tool_calls: tuple[ToolCall, ...] = ()
+) -> CaseScore:
+    """Score one model's response against every expectation of a case.
+
+    ``response_text`` is the (final) answer text; ``tool_calls`` are the
+    calls the model made, in order, checked only when the case declares
+    ``expected_tool_calls``.
+    """
     check_results: list[CheckResult] = []
 
     if case.expected_exact_text is not None:
@@ -108,6 +119,8 @@ def score_response(case: DatasetCase, response_text: str) -> CaseScore:
     if case.expected_json_schema is not None:
         check_results.append(_score_json_schema_check(case, response_text))
 
+    check_results.extend(_score_tool_call_checks(case, tool_calls))
+
     return CaseScore(case_id=case.case_id, check_results=tuple(check_results))
 
 
@@ -127,3 +140,65 @@ def _score_json_schema_check(case: DatasetCase, response_text: str) -> CheckResu
     if problems:
         return CheckResult(CHECK_KIND_JSON_SCHEMA, False, "; ".join(problems))
     return CheckResult(CHECK_KIND_JSON_SCHEMA, True)
+
+
+def _score_tool_call_checks(
+    case: DatasetCase, actual_tool_calls: tuple[ToolCall, ...]
+) -> list[CheckResult]:
+    """Check the model's tool calls against the case's expected sequence."""
+    check_results: list[CheckResult] = []
+    for call_index, expected_tool_call in enumerate(case.expected_tool_calls):
+        call_number = call_index + 1
+        if call_index >= len(actual_tool_calls):
+            check_results.append(
+                CheckResult(
+                    CHECK_KIND_TOOL_CALL,
+                    False,
+                    f"tool call {call_number}: expected a call to "
+                    f"{expected_tool_call.tool_name!r} but the model made only "
+                    f"{len(actual_tool_calls)} tool call(s)",
+                )
+            )
+            continue
+        actual_tool_call = actual_tool_calls[call_index]
+        if actual_tool_call.tool_name != expected_tool_call.tool_name:
+            check_results.append(
+                CheckResult(
+                    CHECK_KIND_TOOL_CALL,
+                    False,
+                    f"tool call {call_number}: expected a call to "
+                    f"{expected_tool_call.tool_name!r}, got "
+                    f"{actual_tool_call.tool_name!r}",
+                )
+            )
+            continue
+        missing_substrings = [
+            substring
+            for substring in expected_tool_call.required_argument_substrings
+            if substring not in actual_tool_call.arguments_text
+        ]
+        if missing_substrings:
+            check_results.append(
+                CheckResult(
+                    CHECK_KIND_TOOL_CALL,
+                    False,
+                    f"tool call {call_number} ({expected_tool_call.tool_name}): "
+                    f"arguments {actual_tool_call.arguments_text!r} are missing "
+                    f"required substring(s) "
+                    + ", ".join(repr(substring) for substring in missing_substrings),
+                )
+            )
+        else:
+            check_results.append(CheckResult(CHECK_KIND_TOOL_CALL, True))
+    for extra_index in range(len(case.expected_tool_calls), len(actual_tool_calls)):
+        extra_tool_call = actual_tool_calls[extra_index]
+        check_results.append(
+            CheckResult(
+                CHECK_KIND_TOOL_CALL,
+                False,
+                f"tool call {extra_index + 1}: unexpected extra call to "
+                f"{extra_tool_call.tool_name!r} (the case expects "
+                f"{len(case.expected_tool_calls)} tool call(s))",
+            )
+        )
+    return check_results

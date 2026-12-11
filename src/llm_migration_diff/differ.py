@@ -186,6 +186,13 @@ def run_migration_diff(
     the model and the case, rather than scoring a missing response as a
     failure — an outage is not a regression.
 
+    A case with ``conversation_turns`` is run as one conversation (the
+    runner's ``run_conversation`` when it provides one; otherwise the
+    turns are sent as transcript prompts through ``run_prompt``, the
+    same fallback the built-in stateless runners use). Text expectations
+    and the judge see the final turn's answer; tool-call expectations
+    see every turn's calls combined.
+
     When a case declares a judge rubric, ``judge`` (an
     :class:`~llm_migration_diff.llm_judge.LlmJudge`) must be given: its
     verdict becomes one more check on both models' scores. A rubric with
@@ -201,15 +208,19 @@ def run_migration_diff(
     case_comparisons: list[CaseComparison] = []
     for case in cases:
         try:
-            old_model_response = old_model_runner.run_prompt(case.prompt)
+            old_model_response = _run_case_against_model(old_model_runner, case)
         except ModelRunnerError as error:
             raise ModelRunnerError(f"case '{case.case_id}': {error}") from error
         try:
-            new_model_response = new_model_runner.run_prompt(case.prompt)
+            new_model_response = _run_case_against_model(new_model_runner, case)
         except ModelRunnerError as error:
             raise ModelRunnerError(f"case '{case.case_id}': {error}") from error
-        old_model_score = score_response(case, old_model_response.response_text)
-        new_model_score = score_response(case, new_model_response.response_text)
+        old_model_score = score_response(
+            case, old_model_response.response_text, old_model_response.tool_calls
+        )
+        new_model_score = score_response(
+            case, new_model_response.response_text, new_model_response.tool_calls
+        )
         if case.judge_rubric is not None:
             try:
                 old_model_score = CaseScore(
@@ -240,3 +251,15 @@ def run_migration_diff(
         old_model_pricing=old_model_pricing,
         new_model_pricing=new_model_pricing,
     )
+
+
+def _run_case_against_model(model_runner, case: DatasetCase) -> ModelResponse:
+    """Run one case: a conversation for multi-turn cases, else one prompt."""
+    if len(case.user_turns) == 1:
+        return model_runner.run_prompt(case.prompt)
+    run_conversation = getattr(model_runner, "run_conversation", None)
+    if run_conversation is not None:
+        return run_conversation(case.user_turns)
+    from .model_runner import run_conversation_through_single_prompts
+
+    return run_conversation_through_single_prompts(model_runner.run_prompt, case.user_turns)

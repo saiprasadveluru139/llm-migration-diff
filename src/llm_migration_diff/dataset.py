@@ -3,7 +3,18 @@
 Each line of a dataset file is one case, a JSON object with these fields:
 
 - ``case_id`` (string, required): a unique, human-readable identifier.
-- ``prompt`` (string, required): the exact prompt text sent to both models.
+- ``prompt`` (string, required unless ``conversation_turns`` is given):
+  the exact prompt text sent to both models.
+- ``conversation_turns`` (list of strings, optional): a multi-turn case —
+  at least two user turns, sent in order as one conversation (see the
+  runners' conversation support). Mutually exclusive with ``prompt``;
+  the case's ``prompt`` field then holds the first turn. Text
+  expectations apply to the final turn's answer.
+- ``expected_tool_calls`` (list of objects, optional): the exact tool
+  calls the model must make, in order, across the whole case (all turns
+  combined). Each object has ``tool_name`` (string, required) and
+  ``required_argument_substrings`` (list of strings, optional): every
+  substring must appear in that call's arguments text.
 - ``expected_exact_text`` (string, optional): the response must equal this
   text (after surrounding whitespace is trimmed) to pass.
 - ``expected_pattern`` (string, optional): a regular expression the response
@@ -41,11 +52,21 @@ class DatasetError(ValueError):
 
 
 @dataclass(frozen=True)
+class ExpectedToolCall:
+    """One tool call a case expects, with substrings its arguments must carry."""
+
+    tool_name: str
+    required_argument_substrings: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class DatasetCase:
     """One golden case: a prompt plus the expectations its response must meet."""
 
     case_id: str
     prompt: str
+    conversation_turns: tuple[str, ...] = ()
+    expected_tool_calls: tuple[ExpectedToolCall, ...] = ()
     expected_exact_text: str | None = None
     expected_pattern: str | None = None
     required_substrings: tuple[str, ...] = ()
@@ -53,6 +74,11 @@ class DatasetCase:
     expected_json_schema: dict | None = field(default=None)
     judge_rubric: str | None = None
     judge_minimum_score: float = DEFAULT_JUDGE_MINIMUM_SCORE
+
+    @property
+    def user_turns(self) -> tuple[str, ...]:
+        """Every user turn of the case, in order (one for a plain prompt case)."""
+        return self.conversation_turns if self.conversation_turns else (self.prompt,)
 
     def has_any_expectation(self) -> bool:
         return (
@@ -62,6 +88,7 @@ class DatasetCase:
             or bool(self.forbidden_substrings)
             or self.expected_json_schema is not None
             or self.judge_rubric is not None
+            or bool(self.expected_tool_calls)
         )
 
 
@@ -72,6 +99,14 @@ def _parse_case(raw_object: object, line_number: int) -> DatasetCase:
     prompt = raw_object.get("prompt")
     if not isinstance(case_id, str) or not case_id.strip():
         raise DatasetError(f"line {line_number}: 'case_id' must be a non-empty string")
+    conversation_turns = _parse_conversation_turns(raw_object, line_number, case_id)
+    if conversation_turns:
+        if prompt is not None:
+            raise DatasetError(
+                f"line {line_number} ({case_id}): declare either 'prompt' or "
+                "'conversation_turns', not both"
+            )
+        prompt = conversation_turns[0]
     if not isinstance(prompt, str) or not prompt:
         raise DatasetError(f"line {line_number} ({case_id}): 'prompt' must be a non-empty string")
 
@@ -117,6 +152,8 @@ def _parse_case(raw_object: object, line_number: int) -> DatasetCase:
     case = DatasetCase(
         case_id=case_id,
         prompt=prompt,
+        conversation_turns=conversation_turns,
+        expected_tool_calls=_parse_expected_tool_calls(raw_object, line_number, case_id),
         expected_exact_text=optional_string("expected_exact_text"),
         expected_pattern=optional_string("expected_pattern"),
         required_substrings=string_list("required_substrings"),
@@ -129,7 +166,8 @@ def _parse_case(raw_object: object, line_number: int) -> DatasetCase:
         raise DatasetError(
             f"line {line_number} ({case_id}): a case must declare at least one expectation "
             "(expected_exact_text, expected_pattern, required_substrings, "
-            "forbidden_substrings, expected_json_schema, or judge_rubric)"
+            "forbidden_substrings, expected_json_schema, judge_rubric, "
+            "or expected_tool_calls)"
         )
     return case
 
@@ -158,3 +196,62 @@ def load_dataset(dataset_file_path: str | Path) -> list[DatasetCase]:
     if not cases:
         raise DatasetError(f"dataset file {path} contains no cases")
     return cases
+
+
+def _parse_conversation_turns(
+    raw_object: dict, line_number: int, case_id: object
+) -> tuple[str, ...]:
+    raw_turns = raw_object.get("conversation_turns")
+    if raw_turns is None:
+        return ()
+    if (
+        not isinstance(raw_turns, list)
+        or len(raw_turns) < 2
+        or not all(isinstance(turn, str) and turn for turn in raw_turns)
+    ):
+        raise DatasetError(
+            f"line {line_number} ({case_id}): 'conversation_turns' must be a list of "
+            "at least two non-empty strings"
+        )
+    return tuple(raw_turns)
+
+
+def _parse_expected_tool_calls(
+    raw_object: dict, line_number: int, case_id: object
+) -> tuple[ExpectedToolCall, ...]:
+    raw_tool_calls = raw_object.get("expected_tool_calls")
+    if raw_tool_calls is None:
+        return ()
+    if not isinstance(raw_tool_calls, list) or not raw_tool_calls:
+        raise DatasetError(
+            f"line {line_number} ({case_id}): 'expected_tool_calls' must be a "
+            "non-empty list of objects"
+        )
+    expected_tool_calls: list[ExpectedToolCall] = []
+    for raw_tool_call in raw_tool_calls:
+        if not isinstance(raw_tool_call, dict):
+            raise DatasetError(
+                f"line {line_number} ({case_id}): each 'expected_tool_calls' entry "
+                "must be a JSON object"
+            )
+        tool_name = raw_tool_call.get("tool_name")
+        if not isinstance(tool_name, str) or not tool_name.strip():
+            raise DatasetError(
+                f"line {line_number} ({case_id}): each 'expected_tool_calls' entry "
+                "needs a non-empty 'tool_name' string"
+            )
+        required_argument_substrings = raw_tool_call.get("required_argument_substrings", [])
+        if not isinstance(required_argument_substrings, list) or not all(
+            isinstance(item, str) for item in required_argument_substrings
+        ):
+            raise DatasetError(
+                f"line {line_number} ({case_id}): 'required_argument_substrings' "
+                "must be a list of strings"
+            )
+        expected_tool_calls.append(
+            ExpectedToolCall(
+                tool_name=tool_name,
+                required_argument_substrings=tuple(required_argument_substrings),
+            )
+        )
+    return tuple(expected_tool_calls)

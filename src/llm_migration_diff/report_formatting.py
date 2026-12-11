@@ -152,11 +152,20 @@ def _comparison_as_dictionary(comparison: CaseComparison) -> dict:
             "input_token_count": response.input_token_count,
             "output_token_count": response.output_token_count,
             "latency_milliseconds": response.latency_milliseconds,
+            "tool_calls": [
+                {
+                    "tool_name": tool_call.tool_name,
+                    "arguments_text": tool_call.arguments_text,
+                }
+                for tool_call in response.tool_calls
+            ],
+            "response_texts_by_turn": list(response.response_texts_by_turn),
         }
 
     return {
         "case_id": comparison.case.case_id,
         "prompt": comparison.case.prompt,
+        "conversation_turns": list(comparison.case.conversation_turns),
         "is_regression": comparison.is_regression,
         "is_improvement": comparison.is_improvement,
         "old_model": {
