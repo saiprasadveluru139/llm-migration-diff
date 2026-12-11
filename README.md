@@ -352,6 +352,16 @@ report = run_migration_diff(
 )
 ```
 
+## Stability (1.0)
+
+Version 1.0 declares the stable surface: the golden dataset format,
+the command and OpenAI-compatible HTTP model invocation styles (and
+the judge's matching styles), the `diff` command with its 0/1/2 exit
+codes, the text/Markdown/JSON report forms, and the Python library
+API (`load_dataset`, `run_migration_diff`, the three model runners,
+and `LlmJudge`). None of these will change incompatibly in 1.x.
+There is no behaviour change from 0.4.0 in this release.
+
 ## Honest limitations
 
 - **The LLM judge is optional and non-deterministic.** The deterministic

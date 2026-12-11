@@ -4,6 +4,39 @@ All notable changes to this project are documented here. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.0.0] - 2026-12-11
+
+First stable release. No behaviour change from 0.4.0 — this release
+declares the 1.x surface stable:
+
+### Stable surface
+
+- **Golden dataset format** — the JSON Lines case shape (`case_id`,
+  `prompt` or `conversation_turns`, the deterministic expectation
+  fields, `expected_tool_calls`, and the optional `judge_rubric` /
+  `judge_minimum_score`) will not change incompatibly in 1.x.
+- **Model invocation** — models are any command (prompt on standard
+  input, plain text or the JSON usage/tool-call envelope on standard
+  output) or any OpenAI-compatible HTTP endpoint; the judge follows
+  the same two styles.
+- **The `diff` command and its exit codes** — 0 (no regressions),
+  1 (regressions, or any flip with `--fail-on-any-flip`), 2 (setup
+  errors, never scored as regressions) — and the text, Markdown, and
+  JSON report forms rendered from one report object.
+- **Python API** — `load_dataset`, `run_migration_diff`, the command,
+  callable, and HTTP model runners, and `LlmJudge`.
+
+### Known limitations (unchanged from 0.4.x)
+
+- Judge scoring is not deterministic; the deterministic scorers remain
+  the reproducible gate and the judge stays opt-in per case.
+- Stateless runners see multi-turn cases as plain-text transcripts;
+  only the HTTP runner sends a real message history, and tool results
+  are not fed back to the model.
+- PyPI publication is still blocked on the pending trusted publisher
+  for this project on pypi.org; installing from the GitHub repository
+  works today.
+
 ## [0.4.0] - 2026-12-11
 
 ### Added
