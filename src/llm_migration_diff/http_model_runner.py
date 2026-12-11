@@ -16,6 +16,16 @@ and process listings. When no environment variable is named, no
 
 The HTTP call itself goes through a small transport callable so tests can
 substitute a fake; the default transport uses only the standard library.
+
+Tool calls: when the response message carries ``tool_calls`` (the
+OpenAI-compatible shape — each with a ``function`` object holding
+``name`` and ``arguments``), they become the response's tool calls, with
+structured arguments serialized to JSON text.
+
+Conversations: ``run_conversation`` sends the real message history —
+each request carries every earlier user turn and assistant answer, the
+way a chat client would — and aggregates the turns the same way the
+other runners do.
 """
 
 from __future__ import annotations
@@ -27,7 +37,12 @@ import urllib.error
 import urllib.request
 from typing import Callable
 
-from .model_runner import ModelResponse, ModelRunnerError
+from .model_runner import (
+    ModelResponse,
+    ModelRunnerError,
+    ToolCall,
+    combine_turn_responses,
+)
 
 # A transport takes (method, url, headers, request_body_bytes,
 # timeout_seconds) and returns (status_code, response_body_bytes).
@@ -81,12 +96,29 @@ class HttpModelRunner:
         self._transport = transport or _send_http_request_with_urllib
 
     def run_prompt(self, prompt: str) -> ModelResponse:
+        return self._run_messages([{"role": "user", "content": prompt}])
+
+    def run_conversation(self, user_turns: tuple[str, ...]) -> ModelResponse:
+        """Run a multi-turn conversation, sending the full history each turn."""
+        if len(user_turns) == 1:
+            return self.run_prompt(user_turns[0])
+        messages: list[dict] = []
+        turn_responses: list[ModelResponse] = []
+        for user_turn in user_turns:
+            messages.append({"role": "user", "content": user_turn})
+            turn_response = self._run_messages(messages)
+            turn_responses.append(turn_response)
+            messages.append({"role": "assistant", "content": turn_response.response_text})
+        return combine_turn_responses(turn_responses)
+
+    def _run_messages(self, messages: list[dict]) -> ModelResponse:
         request_body = json.dumps(
             {
                 "model": self.model_name,
-                "messages": [{"role": "user", "content": prompt}],
+                "messages": messages,
             }
         ).encode("utf-8")
+
         headers = {"Content-Type": "application/json"}
         if self.api_key_environment_variable:
             api_key = os.environ.get(self.api_key_environment_variable)
@@ -175,6 +207,7 @@ def _parse_chat_completion_response(
             f"model '{model_label}': the endpoint's response carries no choices"
         )
     response_text = _extract_response_text(model_label, choices[0])
+    tool_calls = _extract_tool_calls(choices[0])
     usage = document.get("usage")
     input_token_count = None
     output_token_count = None
@@ -190,4 +223,36 @@ def _parse_chat_completion_response(
         input_token_count=input_token_count,
         output_token_count=output_token_count,
         latency_milliseconds=latency_milliseconds,
+        tool_calls=tool_calls,
     )
+
+
+def _extract_tool_calls(first_choice: object) -> tuple[ToolCall, ...]:
+    """Read the ``tool_calls`` of a chat completion's first choice message."""
+    if not isinstance(first_choice, dict):
+        return ()
+    message = first_choice.get("message")
+    if not isinstance(message, dict):
+        return ()
+    raw_tool_calls = message.get("tool_calls")
+    if not isinstance(raw_tool_calls, list):
+        return ()
+    tool_calls: list[ToolCall] = []
+    for raw_tool_call in raw_tool_calls:
+        if not isinstance(raw_tool_call, dict):
+            continue
+        function = raw_tool_call.get("function")
+        if not isinstance(function, dict):
+            continue
+        tool_name = function.get("name")
+        if not isinstance(tool_name, str) or not tool_name:
+            continue
+        arguments = function.get("arguments")
+        if isinstance(arguments, str):
+            arguments_text = arguments
+        elif arguments is None:
+            arguments_text = ""
+        else:
+            arguments_text = json.dumps(arguments, sort_keys=True)
+        tool_calls.append(ToolCall(tool_name=tool_name, arguments_text=arguments_text))
+    return tuple(tool_calls)

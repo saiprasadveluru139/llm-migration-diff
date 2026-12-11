@@ -211,3 +211,65 @@ def test_http_runner_against_a_real_local_http_server():
     assert response.input_token_count == 7
     assert response.output_token_count == 3
     assert _FakeProviderHandler.received_authorization_headers == [None]
+
+
+def test_http_runner_reads_tool_calls_from_the_response_message():
+    body = json.dumps(
+        {
+            "choices": [
+                {
+                    "message": {
+                        "role": "assistant",
+                        "content": "Looking it up.",
+                        "tool_calls": [
+                            {
+                                "id": "call-1",
+                                "type": "function",
+                                "function": {
+                                    "name": "get_weather",
+                                    "arguments": '{"city": "Paris"}',
+                                },
+                            },
+                            {"type": "function", "function": {"arguments": "{}"}},
+                        ],
+                    }
+                }
+            ],
+            "usage": {"prompt_tokens": 8, "completion_tokens": 3},
+        }
+    ).encode("utf-8")
+    runner = HttpModelRunner(
+        "hosted-model",
+        "https://provider.example/v1",
+        "model-name-1",
+        transport=_recording_transport([], body),
+    )
+    response = runner.run_prompt("weather in Paris?")
+    assert [tool_call.tool_name for tool_call in response.tool_calls] == ["get_weather"]
+    assert response.tool_calls[0].arguments_text == '{"city": "Paris"}'
+
+
+def test_http_conversation_sends_the_full_message_history_on_each_turn():
+    captured_requests = []
+    answers = iter(["first answer", "second answer"])
+
+    def transport(method, url, headers, request_body, timeout_seconds):
+        captured_requests.append(json.loads(request_body.decode("utf-8")))
+        return 200, _chat_completion_body(
+            response_text=next(answers), usage={"prompt_tokens": 5, "completion_tokens": 2}
+        )
+
+    runner = HttpModelRunner(
+        "hosted-model", "https://provider.example/v1", "model-name-1", transport=transport
+    )
+    response = runner.run_conversation(("turn one", "turn two"))
+    assert captured_requests[0]["messages"] == [{"role": "user", "content": "turn one"}]
+    assert captured_requests[1]["messages"] == [
+        {"role": "user", "content": "turn one"},
+        {"role": "assistant", "content": "first answer"},
+        {"role": "user", "content": "turn two"},
+    ]
+    assert response.response_text == "second answer"
+    assert response.response_texts_by_turn == ("first answer", "second answer")
+    assert response.input_token_count == 10
+    assert response.output_token_count == 4
