@@ -1,0 +1,41 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "llm-migration-diff"
+version = "0.1.0"
+description = "Run one golden dataset against an old and a new model and report only what flipped — pass-to-fail regressions, fail-to-pass improvements, and the token, latency, and cost deltas."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "Sai Prasad Veluru" }]
+keywords = ["llm", "migration", "regression-testing", "evaluation", "model-upgrade", "ci"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Software Development :: Testing",
+]
+dependencies = []
+
+[project.scripts]
+llm-migration-diff = "llm_migration_diff.command_line_interface:main"
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[project.urls]
+Homepage = "https://github.com/saiprasadveluru139/llm-migration-diff"
+Repository = "https://github.com/saiprasadveluru139/llm-migration-diff"
+Changelog = "https://github.com/saiprasadveluru139/llm-migration-diff/blob/main/CHANGELOG.md"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
