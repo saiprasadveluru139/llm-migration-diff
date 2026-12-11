@@ -133,11 +133,66 @@ Each line is a JSON object:
 | `required_substrings` | Every listed substring must appear in the response. |
 | `forbidden_substrings` | No listed substring may appear in the response. |
 | `expected_json_schema` | The response must parse as JSON and validate against this schema. |
+| `judge_rubric` | A rubric for the optional LLM judge (see below). |
+| `judge_minimum_score` | Minimum judge score, 0 to 1, for the judge check to pass (default 0.7). Only with `judge_rubric`. |
 
 A case must declare at least one expectation — a case with none would
 pass trivially on both models and hide a dataset mistake. A case passes
 only when **every** declared check passes. Duplicate `case_id`s and
 malformed lines are rejected with the line number named.
+
+## The optional LLM judge
+
+Deterministic checks cannot judge whether an explanation is simple, a
+summary is faithful, or a reply is polite. For those cases, add a
+`judge_rubric` and configure a judge model — any command or
+OpenAI-compatible endpoint, invoked exactly like the models under
+comparison:
+
+```json
+{"case_id": "photosynthesis-for-a-child", "prompt": "Explain photosynthesis to a ten-year-old in one or two simple sentences.", "judge_rubric": "The response explains in plain, simple language that plants use sunlight to make their own food, stays accurate, and is understandable by a ten-year-old child.", "judge_minimum_score": 0.7}
+```
+
+```bash
+llm-migration-diff diff \
+  --dataset golden.jsonl \
+  --from-label old-model --from-command "python call_old_model.py" \
+  --to-label new-model   --to-command "python call_new_model.py" \
+  --judge-label judge-model --judge-command "python call_judge_model.py"
+```
+
+The judge is shown the rubric, the original prompt, and the candidate
+response, and must reply with JSON only —
+`{"score": <0 to 1>, "reason": "<short reason>"}`. A score at or above
+the case's minimum passes; below it, the case fails its `llm_judge`
+check and the report prints the score, the minimum, and the judge's
+reason. Cases without a rubric never call the judge, so a mixed dataset
+pays judge cost only where a rubric exists.
+
+The judge demo runs with no key and no cost — the stand-in judge in
+`examples/demo_judge_model.py` scores plain, simple wording highly and
+dense technical wording low:
+
+```bash
+llm-migration-diff diff \
+  --dataset examples/golden_dataset_with_judge.jsonl \
+  --from-label demo-old-model --from-command "python examples/demo_old_model.py" \
+  --to-label demo-new-model   --to-command "python examples/demo_new_model.py" \
+  --judge-label demo-judge-model --judge-command "python examples/demo_judge_model.py"
+```
+
+It reports one `llm_judge` regression: the new model's photosynthesis
+answer is accurate but written for an adult, not a ten-year-old.
+
+Two cautions, stated plainly:
+
+- **Judge scoring is not deterministic.** The same response can score
+  differently on a re-run. Use the judge for open-ended quality cases the
+  deterministic checks cannot reach, not as a replacement for them.
+- **A broken judge is a setup error, never a regression.** A dataset
+  with rubrics but no judge configured, an unreachable judge, or a judge
+  reply that is not the required JSON all abort the run with exit
+  code `2`.
 
 ### The JSON Schema subset
 
@@ -232,15 +287,27 @@ for comparison in report.regressions:
 A callable may return a plain string or a `ModelResponse` when it can
 report token usage. `CommandModelRunner` (in `model_runner`) and
 `HttpModelRunner` (in `http_model_runner`, for OpenAI-compatible
-endpoints) implement the same runner interface the CLI uses.
+endpoints) implement the same runner interface the CLI uses. For judged
+cases, pass a judge built from any runner:
+
+```python
+from llm_migration_diff.llm_judge import LlmJudge
+
+report = run_migration_diff(
+    load_dataset("golden.jsonl"),
+    CallableModelRunner("old-model", call_old_model),
+    CallableModelRunner("new-model", call_new_model),
+    judge=LlmJudge(CallableModelRunner("judge-model", call_judge_model)),
+)
+```
 
 ## Honest limitations
 
-- **Deterministic scorers only, for now.** There is no LLM-as-judge in
-  this version; open-ended quality differences that no exact/regex/
-  substring/schema check captures will not flip. That is deliberate — a
-  migration gate should be reproducible — and a judge scorer is the
-  planned next step.
+- **The LLM judge is optional and non-deterministic.** The deterministic
+  scorers are the reproducible gate; the judge covers only the cases
+  that declare a rubric, and its scores can vary between runs. Pin the
+  judge model (and, where the provider allows it, its settings) when you
+  need judge results to be as stable as they can be.
 - **One prompt per case.** Multi-turn conversations and tool-call traces
   are not modelled yet.
 - **Cost is only as real as the usage the model reports.** Plain-text
