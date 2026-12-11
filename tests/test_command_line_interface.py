@@ -174,3 +174,57 @@ def test_a_side_with_neither_command_nor_url_is_a_setup_error(tmp_path, capsys):
     del arguments[command_index : command_index + 2]
     assert main(arguments) == 2
     assert "give a command or an endpoint URL" in capsys.readouterr().err
+
+
+def judge_diff_arguments(extra=()):
+    return [
+        "diff",
+        "--dataset",
+        str(EXAMPLES_DIRECTORY / "golden_dataset_with_judge.jsonl"),
+        "--from-label",
+        "demo-old-model",
+        "--from-command",
+        demo_command("demo_old_model.py"),
+        "--to-label",
+        "demo-new-model",
+        "--to-command",
+        demo_command("demo_new_model.py"),
+        "--judge-label",
+        "demo-judge-model",
+        "--judge-command",
+        demo_command("demo_judge_model.py"),
+        *extra,
+    ]
+
+
+def test_the_judge_demo_reports_one_judge_regression(capsys):
+    exit_code = main(judge_diff_arguments())
+    output = capsys.readouterr().out
+    assert exit_code == 1
+    assert "Cases: 2 (1 pass on both, 0 fail on both, 1 regressions, 0 improvements)" in output
+    assert "[llm_judge]" in output
+    assert "photosynthesis-for-a-child" in output
+    assert "judge score 0.30 is below the minimum 0.70" in output
+
+
+def test_the_judge_demo_against_the_old_model_alone_has_no_flips(capsys):
+    arguments = judge_diff_arguments()
+    arguments[arguments.index("--to-command") + 1] = demo_command("demo_old_model.py")
+    assert main(arguments) == 0
+    assert "No flips" in capsys.readouterr().out
+
+
+def test_a_dataset_with_rubrics_but_no_judge_is_a_setup_error(capsys):
+    arguments = judge_diff_arguments()
+    judge_label_index = arguments.index("--judge-label")
+    del arguments[judge_label_index : judge_label_index + 4]
+    assert main(arguments) == 2
+    assert "no judge was configured" in capsys.readouterr().err
+
+
+def test_judge_options_without_a_judge_label_are_a_setup_error(capsys):
+    arguments = judge_diff_arguments()
+    label_index = arguments.index("--judge-label")
+    del arguments[label_index : label_index + 2]
+    assert main(arguments) == 2
+    assert "--judge-label" in capsys.readouterr().err

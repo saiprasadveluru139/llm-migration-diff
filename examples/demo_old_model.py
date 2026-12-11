@@ -24,6 +24,15 @@ ANSWERS = [
     ("ticket code", "QRS-4820"),
     ("sentiment", "Positive"),
     ("Translate", "Merci"),
+    (
+        "photosynthesis",
+        "Plants use sunlight, water, and air to make their own food, which helps them grow.",
+    ),
+    (
+        "declining a meeting",
+        "Thank you for the invitation. I am sorry, I have a conflict at that time, "
+        "but I hope we can find another time soon.",
+    ),
 ]
 
 

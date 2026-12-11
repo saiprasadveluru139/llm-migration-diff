@@ -22,6 +22,17 @@ ANSWERS = [
     ("ticket code", "Your support ticket code is QRS-4820."),
     ("sentiment", "positive"),
     ("Translate", "merci!"),
+    (
+        "photosynthesis",
+        "Photosynthesis is the biochemical process by which photoautotrophic "
+        "organisms convert photon energy into chemical potential through "
+        "carbon fixation.",
+    ),
+    (
+        "declining a meeting",
+        "Thanks for inviting me. I have a conflict then, so I cannot make it, "
+        "but I would love to find another time.",
+    ),
 ]
 
 

@@ -19,10 +19,15 @@ Each model is invoked in one of two ways, chosen per side:
   variable named by ``--from-api-key-env`` when one is given (see
   ``http_model_runner``).
 
+An optional judge model (``--judge-label`` plus a judge command or
+endpoint, in the same two styles) scores the cases that declare a
+``judge_rubric``; see ``llm_judge``. A dataset with rubrics but no judge
+configured is a setup error.
+
 Exit codes: 0 when there are no regressions (and, with
 ``--fail-on-any-flip``, no flips at all), 1 when regressions were found,
 2 for setup errors (an unreadable dataset, a bad prices file, or a model
-invocation that failed).
+or judge invocation that failed).
 """
 
 from __future__ import annotations
@@ -35,6 +40,7 @@ from pathlib import Path
 from .dataset import DatasetError, load_dataset
 from .differ import ModelPricing, run_migration_diff
 from .http_model_runner import HttpModelRunner
+from .llm_judge import JudgeEvaluationError, LlmJudge
 from .model_runner import CommandModelRunner, ModelRunnerError
 from .report_formatting import (
     format_report_as_json,
@@ -128,6 +134,24 @@ def build_argument_parser() -> argparse.ArgumentParser:
         "--to-api-key-env",
         help="name of the environment variable holding the new endpoint's API key",
     )
+    diff_parser.add_argument("--judge-label", help="label for the optional judge model")
+    diff_parser.add_argument(
+        "--judge-command",
+        help="command for the judge model: judge prompt on stdin, JSON verdict on stdout",
+    )
+    diff_parser.add_argument(
+        "--judge-url",
+        help="base URL of an OpenAI-compatible endpoint for the judge model; "
+        "use instead of --judge-command",
+    )
+    diff_parser.add_argument(
+        "--judge-model",
+        help="model name to request at --judge-url (required with --judge-url)",
+    )
+    diff_parser.add_argument(
+        "--judge-api-key-env",
+        help="name of the environment variable holding the judge endpoint's API key",
+    )
     diff_parser.add_argument(
         "--prices",
         help="optional JSON file of per-model prices, keyed by the --from-label/--to-label values",
@@ -204,6 +228,7 @@ def _run_diff(arguments: argparse.Namespace) -> int:
         except PricesError as error:
             print(f"error: {error}", file=sys.stderr)
             return 2
+    judge = None
     try:
         old_model_runner = _build_model_runner(
             arguments.from_label,
@@ -221,6 +246,29 @@ def _run_diff(arguments: argparse.Namespace) -> int:
             arguments.to_api_key_env,
             arguments.timeout_seconds,
         )
+        judge_options_given = any(
+            (
+                arguments.judge_command,
+                arguments.judge_url,
+                arguments.judge_model,
+                arguments.judge_api_key_env,
+            )
+        )
+        if arguments.judge_label:
+            judge = LlmJudge(
+                _build_model_runner(
+                    arguments.judge_label,
+                    arguments.judge_command,
+                    arguments.judge_url,
+                    arguments.judge_model,
+                    arguments.judge_api_key_env,
+                    arguments.timeout_seconds,
+                )
+            )
+        elif judge_options_given:
+            raise ModelRunnerError(
+                "the judge command and endpoint options also need a --judge-label"
+            )
     except ModelRunnerError as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
@@ -231,8 +279,9 @@ def _run_diff(arguments: argparse.Namespace) -> int:
             new_model_runner,
             old_model_pricing=pricing_by_label.get(arguments.from_label),
             new_model_pricing=pricing_by_label.get(arguments.to_label),
+            judge=judge,
         )
-    except ModelRunnerError as error:
+    except (ModelRunnerError, JudgeEvaluationError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
     print(format_report_as_text(report), end="")
