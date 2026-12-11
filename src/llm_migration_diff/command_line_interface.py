@@ -9,14 +9,20 @@ Usage:
         [--markdown-report report.md] [--json-report report.json] \
         [--fail-on-any-flip]
 
-Each model command is run once per case with the case's prompt on its
-standard input; see ``model_runner`` for the response protocol (plain text,
-or a JSON envelope carrying token usage).
+Each model is invoked in one of two ways, chosen per side:
+
+- a command, run once per case with the case's prompt on its standard
+  input; see ``model_runner`` for the response protocol (plain text, or a
+  JSON envelope carrying token usage); or
+- an OpenAI-compatible HTTP endpoint: ``--from-url <base-url>
+  --from-model <model-name>``, with the API key read from the environment
+  variable named by ``--from-api-key-env`` when one is given (see
+  ``http_model_runner``).
 
 Exit codes: 0 when there are no regressions (and, with
 ``--fail-on-any-flip``, no flips at all), 1 when regressions were found,
 2 for setup errors (an unreadable dataset, a bad prices file, or a model
-command that failed).
+invocation that failed).
 """
 
 from __future__ import annotations
@@ -28,6 +34,7 @@ from pathlib import Path
 
 from .dataset import DatasetError, load_dataset
 from .differ import ModelPricing, run_migration_diff
+from .http_model_runner import HttpModelRunner
 from .model_runner import CommandModelRunner, ModelRunnerError
 from .report_formatting import (
     format_report_as_json,
@@ -88,14 +95,38 @@ def build_argument_parser() -> argparse.ArgumentParser:
     diff_parser.add_argument("--from-label", required=True, help="label for the old (current) model")
     diff_parser.add_argument(
         "--from-command",
-        required=True,
         help="command that answers one prompt: prompt on stdin, response on stdout",
+    )
+    diff_parser.add_argument(
+        "--from-url",
+        help="base URL of an OpenAI-compatible endpoint for the old model "
+        "(e.g. https://api.openai.com/v1); use instead of --from-command",
+    )
+    diff_parser.add_argument(
+        "--from-model",
+        help="model name to request at --from-url (required with --from-url)",
+    )
+    diff_parser.add_argument(
+        "--from-api-key-env",
+        help="name of the environment variable holding the old endpoint's API key",
     )
     diff_parser.add_argument("--to-label", required=True, help="label for the new (candidate) model")
     diff_parser.add_argument(
         "--to-command",
-        required=True,
         help="command that answers one prompt: prompt on stdin, response on stdout",
+    )
+    diff_parser.add_argument(
+        "--to-url",
+        help="base URL of an OpenAI-compatible endpoint for the new model; "
+        "use instead of --to-command",
+    )
+    diff_parser.add_argument(
+        "--to-model",
+        help="model name to request at --to-url (required with --to-url)",
+    )
+    diff_parser.add_argument(
+        "--to-api-key-env",
+        help="name of the environment variable holding the new endpoint's API key",
     )
     diff_parser.add_argument(
         "--prices",
@@ -112,9 +143,52 @@ def build_argument_parser() -> argparse.ArgumentParser:
         "--timeout-seconds",
         type=float,
         default=120.0,
-        help="per-case timeout for each model command (default: 120)",
+        help="per-case timeout for each model invocation (default: 120)",
     )
     return parser
+
+
+def _build_model_runner(
+    model_label: str,
+    command: str | None,
+    endpoint_base_url: str | None,
+    endpoint_model_name: str | None,
+    api_key_environment_variable: str | None,
+    timeout_seconds: float,
+) -> CommandModelRunner | HttpModelRunner:
+    """Build one side's runner from its command or endpoint options.
+
+    Exactly one invocation style must be given: a command, or an endpoint
+    URL together with the model name to request there. Anything else is a
+    setup error, raised as :class:`ModelRunnerError`.
+    """
+    if command and endpoint_base_url:
+        raise ModelRunnerError(
+            f"model '{model_label}': give either a command or an endpoint URL, not both"
+        )
+    if endpoint_base_url:
+        if not endpoint_model_name:
+            raise ModelRunnerError(
+                f"model '{model_label}': an endpoint URL also needs the model name "
+                "to request at that endpoint"
+            )
+        return HttpModelRunner(
+            model_label,
+            endpoint_base_url,
+            endpoint_model_name,
+            api_key_environment_variable=api_key_environment_variable,
+            timeout_seconds=timeout_seconds,
+        )
+    if endpoint_model_name or api_key_environment_variable:
+        raise ModelRunnerError(
+            f"model '{model_label}': the endpoint model name and API key environment "
+            "variable only apply together with an endpoint URL"
+        )
+    if not command:
+        raise ModelRunnerError(
+            f"model '{model_label}': give a command or an endpoint URL for this model"
+        )
+    return CommandModelRunner(model_label, command, timeout_seconds=timeout_seconds)
 
 
 def _run_diff(arguments: argparse.Namespace) -> int:
@@ -130,12 +204,26 @@ def _run_diff(arguments: argparse.Namespace) -> int:
         except PricesError as error:
             print(f"error: {error}", file=sys.stderr)
             return 2
-    old_model_runner = CommandModelRunner(
-        arguments.from_label, arguments.from_command, timeout_seconds=arguments.timeout_seconds
-    )
-    new_model_runner = CommandModelRunner(
-        arguments.to_label, arguments.to_command, timeout_seconds=arguments.timeout_seconds
-    )
+    try:
+        old_model_runner = _build_model_runner(
+            arguments.from_label,
+            arguments.from_command,
+            arguments.from_url,
+            arguments.from_model,
+            arguments.from_api_key_env,
+            arguments.timeout_seconds,
+        )
+        new_model_runner = _build_model_runner(
+            arguments.to_label,
+            arguments.to_command,
+            arguments.to_url,
+            arguments.to_model,
+            arguments.to_api_key_env,
+            arguments.timeout_seconds,
+        )
+    except ModelRunnerError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 2
     try:
         report = run_migration_diff(
             cases,

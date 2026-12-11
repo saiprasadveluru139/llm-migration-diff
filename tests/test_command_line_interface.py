@@ -102,3 +102,75 @@ def test_a_failing_model_command_is_a_setup_error_not_a_regression(tmp_path, cap
     arguments[arguments.index("--to-command") + 1] = f"{sys.executable} -c \"import sys; sys.exit(3)\""
     assert main(arguments) == 2
     assert "error:" in capsys.readouterr().err
+
+
+def _start_demo_http_server():
+    import importlib.util
+    import threading
+    from http.server import HTTPServer
+
+    specification = importlib.util.spec_from_file_location(
+        "demo_http_model_server", EXAMPLES_DIRECTORY / "demo_http_model_server.py"
+    )
+    module = importlib.util.module_from_spec(specification)
+    specification.loader.exec_module(module)
+    server = HTTPServer(("127.0.0.1", 0), module.DemoModelRequestHandler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def test_the_demo_comparison_over_http_endpoints_reports_the_same_flips(capsys):
+    server = _start_demo_http_server()
+    try:
+        base_url = f"http://127.0.0.1:{server.server_address[1]}/v1"
+        exit_code = main(
+            [
+                "diff",
+                "--dataset",
+                str(EXAMPLES_DIRECTORY / "golden_dataset.jsonl"),
+                "--from-label",
+                "demo-old-model",
+                "--from-url",
+                base_url,
+                "--from-model",
+                "demo-old-model",
+                "--to-label",
+                "demo-new-model",
+                "--to-url",
+                base_url,
+                "--to-model",
+                "demo-new-model",
+                "--prices",
+                str(EXAMPLES_DIRECTORY / "model_prices.json"),
+            ]
+        )
+    finally:
+        server.shutdown()
+        server.server_close()
+    output = capsys.readouterr().out
+    assert exit_code == 1
+    assert "Cases: 5 (1 pass on both, 1 fail on both, 2 regressions, 1 improvements)" in output
+    assert "user-record-json" in output
+
+
+def test_giving_both_a_command_and_a_url_is_a_setup_error(tmp_path, capsys):
+    arguments = diff_arguments(tmp_path, extra=("--from-url", "http://127.0.0.1:9/v1", "--from-model", "demo-old-model"))
+    assert main(arguments) == 2
+    assert "not both" in capsys.readouterr().err
+
+
+def test_a_url_without_a_model_name_is_a_setup_error(tmp_path, capsys):
+    arguments = diff_arguments(tmp_path)
+    command_index = arguments.index("--from-command")
+    arguments[command_index] = "--from-url"
+    arguments[command_index + 1] = "http://127.0.0.1:9/v1"
+    assert main(arguments) == 2
+    assert "model name" in capsys.readouterr().err
+
+
+def test_a_side_with_neither_command_nor_url_is_a_setup_error(tmp_path, capsys):
+    arguments = diff_arguments(tmp_path)
+    command_index = arguments.index("--from-command")
+    del arguments[command_index : command_index + 2]
+    assert main(arguments) == 2
+    assert "give a command or an endpoint URL" in capsys.readouterr().err
