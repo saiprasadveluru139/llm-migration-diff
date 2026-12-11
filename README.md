@@ -127,7 +127,9 @@ Each line is a JSON object:
 | Field | Meaning |
 |---|---|
 | `case_id` | Unique, human-readable identifier (required). |
-| `prompt` | The exact prompt text sent to both models (required). |
+| `prompt` | The exact prompt text sent to both models (required unless `conversation_turns` is given). |
+| `conversation_turns` | A multi-turn case: at least two user turns, sent in order as one conversation. Mutually exclusive with `prompt`. Text expectations apply to the final turn's answer. |
+| `expected_tool_calls` | The exact tool calls the model must make, in order, across the whole case: a list of `{"tool_name": ..., "required_argument_substrings": [...]}` objects. |
 | `expected_exact_text` | The response, trimmed, must equal this text. |
 | `expected_pattern` | A regular expression the trimmed response must match **in full**. |
 | `required_substrings` | Every listed substring must appear in the response. |
@@ -194,6 +196,48 @@ Two cautions, stated plainly:
   reply that is not the required JSON all abort the run with exit
   code `2`.
 
+## Multi-turn conversations and tool calls
+
+A migration can break behaviour that only appears over several turns,
+or in the actions a model takes rather than the words it returns. Two
+dataset fields model that:
+
+- **`conversation_turns`** runs the case as one conversation. The HTTP
+  runner sends the real message history on every turn; the command and
+  callable runners are stateless, so each later turn is sent as a
+  plain-text transcript (`User:`/`Assistant:` lines) ending with the
+  new user turn. Token counts and latency are summed across turns
+  (unknown if any turn's usage is unknown), and the JSON report carries
+  every turn's answer under `response_texts_by_turn`.
+- **`expected_tool_calls`** declares the calls the model must make, in
+  order, across the whole case. Each entry names a `tool_name` and,
+  optionally, `required_argument_substrings` that must appear in that
+  call's arguments (structured arguments are serialized to JSON text
+  first, so one substring form works for every provider shape). A wrong
+  tool, a missing call, an unexpected extra call, or a missing argument
+  substring each fail a `tool_call` check, and regressions group under
+  `tool_call` in the report like any other failure kind.
+
+Tool calls reach the tool in both invocation styles: a command's JSON
+envelope may carry a `tool_calls` list (`{"tool_name": ...,
+"arguments": {...}}`), and an HTTP endpoint's response message
+`tool_calls` (the OpenAI-compatible `function` shape) are read the same
+way.
+
+The runnable demo shows the shape of failure this catches — the new
+model returns the same sunny sentence as the old one, but calls the
+weather tool with fahrenheit arguments after the user asked for celsius:
+
+```bash
+llm-migration-diff diff \
+  --dataset examples/golden_dataset_with_tool_calls.jsonl \
+  --from-label demo-old-model --from-command "python examples/demo_old_model_with_tools.py" \
+  --to-label demo-new-model   --to-command "python examples/demo_new_model_with_tools.py"
+```
+
+It exits `1` with one regression grouped under `[tool_call]`; every text
+check passes on both models.
+
 ### The JSON Schema subset
 
 The schema check uses a small built-in validator, so there is no schema
@@ -222,6 +266,11 @@ input. Two response shapes are understood:
    {"response_text": "Paris", "input_token_count": 12, "output_token_count": 1}
    ```
 
+   The envelope may also carry a `tool_calls` list — objects with a
+   `tool_name` string and an `arguments` value (an object, serialized
+   to JSON text, or a string, kept as-is) — which the `tool_call`
+   checks compare against a case's `expected_tool_calls`.
+
 Latency is always measured by the tool itself, per case. A non-zero exit
 code, a missing command, or a timeout (`--timeout-seconds`, default 120)
 aborts the run with exit code `2` and the case named.
@@ -238,7 +287,9 @@ is joined in order), and the `usage` object's `prompt_tokens` /
 `completion_tokens` become the token counts; when the endpoint reports no
 usage, the counts stay `unknown`, never estimated. A non-success status,
 an unreachable endpoint, or a malformed response aborts the run with exit
-code `2`, like a failed model command.
+code `2`, like a failed model command. When the response message
+carries `tool_calls`, they are read as the model's tool calls for the
+`tool_call` checks.
 
 ## Prices and cost deltas
 
@@ -308,8 +359,13 @@ report = run_migration_diff(
   that declare a rubric, and its scores can vary between runs. Pin the
   judge model (and, where the provider allows it, its settings) when you
   need judge results to be as stable as they can be.
-- **One prompt per case.** Multi-turn conversations and tool-call traces
-  are not modelled yet.
+- **Stateless runners see transcripts, not native history.** Only the
+  HTTP runner sends a real message history; command and callable models
+  receive multi-turn cases as plain-text transcripts, which is a
+  faithful test of the words but not of a provider's native
+  conversation state. Tool results are not fed back to the model —
+  a conversation case models the user turns and the calls the model
+  makes, not a full agent loop.
 - **Cost is only as real as the usage the model reports.** Plain-text
   command responses and endpoints without a `usage` object carry no
   usage, and the tool never guesses token counts.

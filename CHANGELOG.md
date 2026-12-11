@@ -4,6 +4,40 @@ All notable changes to this project are documented here. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.4.0] - 2026-12-11
+
+### Added
+
+- Multi-turn cases: a case may declare `conversation_turns` (at least
+  two user turns) instead of `prompt`. The HTTP runner sends the real
+  message history on every turn; the stateless command and callable
+  runners receive each later turn as a plain-text transcript
+  (`User:`/`Assistant:` lines). Token counts and latency are summed
+  across turns — unknown when any turn's usage is unknown, never
+  estimated — text expectations and the judge see the final turn's
+  answer, and the JSON report carries every turn's answer under
+  `response_texts_by_turn`.
+- Tool-call expectations: a case may declare `expected_tool_calls` —
+  the exact calls the model must make, in order, across the whole case,
+  each with a `tool_name` and optional `required_argument_substrings`
+  for its arguments. A new `tool_call` check kind (one check per
+  expected call, plus a failing check per unexpected extra call) groups
+  in the report like any other failure kind. Tool calls are read from
+  both invocation styles: a command envelope's `tool_calls` list and an
+  HTTP response message's OpenAI-compatible `tool_calls`.
+- A runnable tool-call demo: `examples/demo_old_model_with_tools.py`,
+  `examples/demo_new_model_with_tools.py`, and
+  `examples/golden_dataset_with_tool_calls.jsonl`. Verified end to end:
+  the new model returns the identical sunny sentence but calls the
+  weather tool with fahrenheit arguments after the user asked for
+  celsius — one `tool_call` regression, every text check passing.
+- 20 new tests (101 total): envelope and HTTP tool-call parsing,
+  transcript conversations and usage aggregation for all three runners,
+  dataset validation for both new fields, the tool-call scorer
+  (wrong tool, missing call, extra call, missing argument substring),
+  differ integration including a runner that only implements
+  `run_prompt`, and the CLI demo in both directions.
+
 ## [0.3.0] - 2026-12-11
 
 ### Added
