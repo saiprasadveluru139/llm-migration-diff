@@ -1,0 +1,5 @@
+{"case_id": "capital-of-france", "prompt": "What is the capital of France? Reply with the city name only.", "expected_exact_text": "Paris"}
+{"case_id": "user-record-json", "prompt": "Return a JSON object for the user Ada Lovelace, age 36, with fields name and age. Reply with JSON only.", "expected_json_schema": {"type": "object", "required": ["name", "age"], "properties": {"name": {"type": "string"}, "age": {"type": "integer"}}, "additionalProperties": false}}
+{"case_id": "ticket-code-format", "prompt": "Generate a support ticket code in the form of three uppercase letters, a hyphen, and four digits, like ABC-1234. Reply with the code only.", "expected_pattern": "[A-Z]{3}-[0-9]{4}"}
+{"case_id": "sentiment-label", "prompt": "Classify the sentiment of the review 'I love this, it works beautifully' as a single lowercase word: positive or negative.", "expected_exact_text": "positive"}
+{"case_id": "french-thank-you", "prompt": "Translate 'thank you' into French. Reply with the translation only, in lowercase.", "expected_exact_text": "merci"}
