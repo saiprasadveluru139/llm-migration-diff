@@ -125,3 +125,77 @@ def test_a_report_with_no_flips_says_so():
     )
     assert "No flips" in format_report_as_text(report)
     assert "No flips" in format_report_as_markdown(report)
+
+
+def test_judge_checks_flip_cases_and_group_under_llm_judge():
+    from llm_migration_diff.llm_judge import LlmJudge
+
+    judged_case = DatasetCase(
+        case_id="judged-case",
+        prompt="explain",
+        judge_rubric="Simple and clear",
+        judge_minimum_score=0.7,
+    )
+
+    def judge_reply(prompt):
+        # The judge prompt carries the candidate response after its marker.
+        candidate_response = prompt.split("<<<CANDIDATE RESPONSE\n", 1)[1].split(
+            "\nCANDIDATE RESPONSE>>>", 1
+        )[0]
+        if candidate_response == "a simple clear answer":
+            return '{"score": 0.9, "reason": "simple and clear"}'
+        return '{"score": 0.2, "reason": "dense jargon"}'
+
+    report = run_migration_diff(
+        [judged_case],
+        CallableModelRunner("old-model", lambda prompt: "a simple clear answer"),
+        CallableModelRunner("new-model", lambda prompt: "impenetrable jargon"),
+        judge=LlmJudge(CallableModelRunner("judge-model", judge_reply)),
+    )
+    assert [comparison.case.case_id for comparison in report.regressions] == ["judged-case"]
+    assert list(report.regressions_grouped_by_check_kind()) == ["llm_judge"]
+    assert "judge score 0.20 is below the minimum 0.70: dense jargon" in format_report_as_text(report)
+
+
+def test_a_rubric_without_a_judge_is_an_error_before_any_model_runs():
+    from llm_migration_diff.llm_judge import JudgeEvaluationError
+
+    judged_case = DatasetCase(case_id="judged-case", prompt="explain", judge_rubric="Simple")
+    with pytest.raises(JudgeEvaluationError, match="no judge was configured"):
+        run_migration_diff(
+            [judged_case],
+            CallableModelRunner("old-model", lambda prompt: "x"),
+            CallableModelRunner("new-model", lambda prompt: "x"),
+        )
+
+
+def test_cases_without_a_rubric_never_call_the_judge():
+    from llm_migration_diff.llm_judge import LlmJudge
+
+    judge_calls = []
+
+    def counting_judge(prompt):
+        judge_calls.append(prompt)
+        return '{"score": 0.0, "reason": "must not be called"}'
+
+    report = run_migration_diff(
+        CASES[:1],
+        CallableModelRunner("old-model", lambda prompt: "yes"),
+        CallableModelRunner("new-model", lambda prompt: "yes"),
+        judge=LlmJudge(CallableModelRunner("judge-model", counting_judge)),
+    )
+    assert judge_calls == []
+    assert report.unchanged_pass_count == 1
+
+
+def test_a_judge_failure_aborts_with_the_case_named():
+    from llm_migration_diff.llm_judge import JudgeEvaluationError, LlmJudge
+
+    judged_case = DatasetCase(case_id="judged-case", prompt="explain", judge_rubric="Simple")
+    with pytest.raises(JudgeEvaluationError, match="case 'judged-case'"):
+        run_migration_diff(
+            [judged_case],
+            CallableModelRunner("old-model", lambda prompt: "x"),
+            CallableModelRunner("new-model", lambda prompt: "x"),
+            judge=LlmJudge(CallableModelRunner("judge-model", lambda prompt: "not json")),
+        )

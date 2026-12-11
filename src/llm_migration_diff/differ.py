@@ -15,6 +15,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from .dataset import DatasetCase
+from .llm_judge import JudgeEvaluationError
 from .model_runner import ModelResponse, ModelRunnerError
 from .scorers import CaseScore, score_response
 
@@ -177,13 +178,26 @@ def run_migration_diff(
     new_model_runner,
     old_model_pricing: ModelPricing | None = None,
     new_model_pricing: ModelPricing | None = None,
+    judge=None,
 ) -> MigrationDiffReport:
     """Run every case against both runners and build the comparison report.
 
     A runner failure aborts the run with a :class:`ModelRunnerError` naming
     the model and the case, rather than scoring a missing response as a
     failure — an outage is not a regression.
+
+    When a case declares a judge rubric, ``judge`` (an
+    :class:`~llm_migration_diff.llm_judge.LlmJudge`) must be given: its
+    verdict becomes one more check on both models' scores. A rubric with
+    no judge is an error before any model runs, and a judge failure aborts
+    the run the same way a runner failure does. Cases without a rubric
+    never call the judge.
     """
+    if judge is None and any(case.judge_rubric is not None for case in cases):
+        raise JudgeEvaluationError(
+            "the dataset declares judge rubrics but no judge was configured: "
+            "pass a judge to run_migration_diff or the --judge-* options to the CLI"
+        )
     case_comparisons: list[CaseComparison] = []
     for case in cases:
         try:
@@ -194,13 +208,29 @@ def run_migration_diff(
             new_model_response = new_model_runner.run_prompt(case.prompt)
         except ModelRunnerError as error:
             raise ModelRunnerError(f"case '{case.case_id}': {error}") from error
+        old_model_score = score_response(case, old_model_response.response_text)
+        new_model_score = score_response(case, new_model_response.response_text)
+        if case.judge_rubric is not None:
+            try:
+                old_model_score = CaseScore(
+                    case_id=case.case_id,
+                    check_results=old_model_score.check_results
+                    + (judge.evaluate_response(case, old_model_response.response_text),),
+                )
+                new_model_score = CaseScore(
+                    case_id=case.case_id,
+                    check_results=new_model_score.check_results
+                    + (judge.evaluate_response(case, new_model_response.response_text),),
+                )
+            except JudgeEvaluationError as error:
+                raise JudgeEvaluationError(f"case '{case.case_id}': {error}") from error
         case_comparisons.append(
             CaseComparison(
                 case=case,
                 old_model_response=old_model_response,
                 new_model_response=new_model_response,
-                old_model_score=score_response(case, old_model_response.response_text),
-                new_model_score=score_response(case, new_model_response.response_text),
+                old_model_score=old_model_score,
+                new_model_score=new_model_score,
             )
         )
     return MigrationDiffReport(
