@@ -172,6 +172,7 @@ def test_tool_call_check_fails_on_a_missing_call_and_on_an_extra_call():
 def test_multi_turn_tool_call_regression_flows_through_the_differ():
     case = DatasetCase(
         case_id="weather-conversation",
+        prompt="Weather in Paris?",
         conversation_turns=("Weather in Paris?", "And in celsius, please."),
         required_substrings=("sunny",),
         expected_tool_calls=(
@@ -235,6 +236,7 @@ def test_multi_turn_tool_call_regression_flows_through_the_differ():
 def test_multi_turn_case_works_with_a_runner_that_only_has_run_prompt():
     case = DatasetCase(
         case_id="two-turn",
+        prompt="My name is Ada.",
         conversation_turns=("My name is Ada.", "What is my name?"),
         expected_exact_text="Ada",
     )
@@ -243,9 +245,9 @@ def test_multi_turn_case_works_with_a_runner_that_only_has_run_prompt():
         model_label = "prompt-only"
 
         def run_prompt(self, prompt):
-            return ModelResponse(response_text="Ada" if "Ada" in prompt else "?")
+            return ModelResponse(response_text="Ada" if "What is my name" in prompt else "Nice to meet you.")
 
     report = run_migration_diff([case], PromptOnlyRunner(), PromptOnlyRunner())
     assert report.unchanged_pass_count == 1
     comparison = report.case_comparisons[0]
-    assert comparison.old_model_response.response_texts_by_turn == ("?", "Ada")
+    assert comparison.old_model_response.response_texts_by_turn == ("Nice to meet you.", "Ada")
