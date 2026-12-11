@@ -20,6 +20,7 @@ CHECK_KIND_PATTERN = "pattern"
 CHECK_KIND_REQUIRED_SUBSTRING = "required_substring"
 CHECK_KIND_FORBIDDEN_SUBSTRING = "forbidden_substring"
 CHECK_KIND_JSON_SCHEMA = "json_schema"
+CHECK_KIND_LLM_JUDGE = "llm_judge"
 
 
 @dataclass(frozen=True)
