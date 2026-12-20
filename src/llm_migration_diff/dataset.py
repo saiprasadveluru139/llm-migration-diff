@@ -36,6 +36,12 @@ Each line of a dataset file is one case, a JSON object with these fields:
 
 A case must declare at least one expectation; a case with none would pass
 trivially on both models and hide a dataset mistake.
+
+Field names are checked strictly: an unknown field in a case (or in an
+``expected_tool_calls`` entry) is rejected, naming the line, the case, and
+the field. A misspelled expectation name — ``expected_patern`` for
+``expected_pattern`` — would otherwise be silently dropped, so a case
+could pass a check its author believed was running.
 """
 
 from __future__ import annotations
@@ -45,6 +51,26 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 DEFAULT_JUDGE_MINIMUM_SCORE = 0.7
+
+SUPPORTED_CASE_FIELD_NAMES = frozenset(
+    {
+        "case_id",
+        "prompt",
+        "conversation_turns",
+        "expected_tool_calls",
+        "expected_exact_text",
+        "expected_pattern",
+        "required_substrings",
+        "forbidden_substrings",
+        "expected_json_schema",
+        "judge_rubric",
+        "judge_minimum_score",
+    }
+)
+
+SUPPORTED_EXPECTED_TOOL_CALL_FIELD_NAMES = frozenset(
+    {"tool_name", "required_argument_substrings"}
+)
 
 
 class DatasetError(ValueError):
@@ -99,6 +125,14 @@ def _parse_case(raw_object: object, line_number: int) -> DatasetCase:
     prompt = raw_object.get("prompt")
     if not isinstance(case_id, str) or not case_id.strip():
         raise DatasetError(f"line {line_number}: 'case_id' must be a non-empty string")
+    unknown_field_names = sorted(set(raw_object) - SUPPORTED_CASE_FIELD_NAMES)
+    if unknown_field_names:
+        raise DatasetError(
+            f"line {line_number} ({case_id}): unknown field(s) "
+            f"{', '.join(repr(field_name) for field_name in unknown_field_names)} — "
+            "check for a misspelled field name; supported fields are "
+            f"{', '.join(sorted(SUPPORTED_CASE_FIELD_NAMES))}"
+        )
     conversation_turns = _parse_conversation_turns(raw_object, line_number, case_id)
     if conversation_turns:
         if prompt is not None:
@@ -234,8 +268,20 @@ def _parse_expected_tool_calls(
                 f"line {line_number} ({case_id}): each 'expected_tool_calls' entry "
                 "must be a JSON object"
             )
+        unknown_tool_call_field_names = sorted(
+            set(raw_tool_call) - SUPPORTED_EXPECTED_TOOL_CALL_FIELD_NAMES
+        )
+        if unknown_tool_call_field_names:
+            raise DatasetError(
+                f"line {line_number} ({case_id}): an 'expected_tool_calls' entry "
+                f"carries unknown field(s) "
+                f"{', '.join(repr(field_name) for field_name in unknown_tool_call_field_names)} — "
+                "check for a misspelled field name; supported fields are "
+                f"{', '.join(sorted(SUPPORTED_EXPECTED_TOOL_CALL_FIELD_NAMES))}"
+            )
         tool_name = raw_tool_call.get("tool_name")
         if not isinstance(tool_name, str) or not tool_name.strip():
+
             raise DatasetError(
                 f"line {line_number} ({case_id}): each 'expected_tool_calls' entry "
                 "needs a non-empty 'tool_name' string"

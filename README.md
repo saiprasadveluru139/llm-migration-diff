@@ -14,9 +14,7 @@ dashboard, no dataset UI — one command in CI or in a pull request.
 ## Install
 
 ```bash
-pip install llm-migration-diff   # once the first PyPI release is published
-# until then, from source:
-pip install git+https://github.com/saiprasadveluru139/llm-migration-diff
+pip install llm-migration-diff
 ```
 
 Requires Python 3.11+. No runtime dependencies.
@@ -141,7 +139,11 @@ Each line is a JSON object:
 A case must declare at least one expectation — a case with none would
 pass trivially on both models and hide a dataset mistake. A case passes
 only when **every** declared check passes. Duplicate `case_id`s and
-malformed lines are rejected with the line number named.
+malformed lines are rejected with the line number named. Field names
+are checked strictly, in cases and in `expected_tool_calls` entries:
+an unknown field is rejected with the line, the case, and the field
+named, so a misspelled expectation (say `expected_patern`) cannot be
+silently dropped while the case passes on its remaining checks.
 
 ## The optional LLM judge
 

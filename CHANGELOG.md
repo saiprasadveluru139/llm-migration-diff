@@ -4,6 +4,18 @@ All notable changes to this project are documented here. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+- Dataset loading now rejects unknown field names, in a case and in an
+  `expected_tool_calls` entry, naming the line, the case, and the field.
+  A misspelled expectation name was previously ignored, so a case could
+  pass while one of the checks its author intended never ran.
+- The README install instructions now point at PyPI
+  (`pip install llm-migration-diff`), where 1.0.0 is published; they
+  previously said the first PyPI release was still to come. The 1.0.0
+  entry below retains its original note that publication was pending
+  at the time of that release.
+
 ## [1.0.0] - 2026-12-11
 
 First stable release. No behaviour change from 0.4.0 — this release

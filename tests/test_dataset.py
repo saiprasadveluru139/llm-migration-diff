@@ -109,6 +109,52 @@ def test_judge_minimum_score_without_a_rubric_is_rejected(tmp_path):
         load_dataset(dataset_path)
 
 
+def test_a_misspelled_expectation_field_is_rejected_instead_of_silently_dropped(tmp_path):
+    dataset_path = write_dataset(
+        tmp_path,
+        [
+            json.dumps(
+                {
+                    "case_id": "a",
+                    "prompt": "p",
+                    "expected_exact_text": "x",
+                    "expected_patern": "[A-Z]+",
+                }
+            )
+        ],
+    )
+    with pytest.raises(DatasetError, match="unknown field.*'expected_patern'"):
+        load_dataset(dataset_path)
+
+
+def test_an_unknown_field_is_rejected_even_when_it_is_the_only_extra(tmp_path):
+    dataset_path = write_dataset(
+        tmp_path,
+        [json.dumps({"case_id": "a", "prompt": "p", "expected_exact_text": "x", "notes": "hi"})],
+    )
+    with pytest.raises(DatasetError, match="unknown field.*'notes'"):
+        load_dataset(dataset_path)
+
+
+def test_an_unknown_field_in_an_expected_tool_call_entry_is_rejected(tmp_path):
+    dataset_path = write_dataset(
+        tmp_path,
+        [
+            json.dumps(
+                {
+                    "case_id": "a",
+                    "prompt": "p",
+                    "expected_tool_calls": [
+                        {"tool_name": "get_weather", "required_argument_substring": ["celsius"]}
+                    ],
+                }
+            )
+        ],
+    )
+    with pytest.raises(DatasetError, match="unknown field.*'required_argument_substring'"):
+        load_dataset(dataset_path)
+
+
 def test_an_empty_judge_rubric_is_rejected(tmp_path):
     dataset_path = write_dataset(
         tmp_path,
